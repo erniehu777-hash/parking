@@ -17,58 +17,183 @@
          padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
   main { max-width: 420px; margin: 0 auto; padding: 16px; }
   .card { background: #fff; border-radius: 12px; padding: 16px; margin-bottom: 16px; }
-  input, button, a.btn { display: block; width: 100%; font: inherit; font-size: 18px; padding: 14px; border-radius: 10px; margin-top: 10px; }
+  input, button, a.btn, label.btn { display: block; width: 100%; font: inherit; font-size: 18px; padding: 14px; border-radius: 10px; margin-top: 10px; }
   input { border: 1px solid #ccc; }
   button, a.btn { border: 0; background: #0d9488; color: #fff; text-align: center; text-decoration: none; cursor: pointer; }
+  label.btn { text-align: center; border: 1px solid #0d9488; color: #0d9488; cursor: pointer; }
   button.plain { background: none; color: #b91c1c; }
   button:disabled { opacity: .5; }
   #spot { font-size: 32px; font-weight: 700; margin: 4px 0; word-break: break-all; }
-  .hint { color: #666; font-size: 14px; }
-  [hidden] { display: none !important; }
   #photo { display: block; width: 100%; border-radius: 10px; margin-top: 10px; }
-  label.btn { display: block; font-size: 18px; padding: 14px; border-radius: 10px; margin-top: 10px; text-align: center; border: 1px solid #0d9488; color: #0d9488; cursor: pointer; }
+  .hint { color: #666; font-size: 14px; }
+  #history { list-style: none; padding: 0; margin: 10px 0 0; }
+  #history li { padding: 10px 0; border-bottom: 1px solid #eee; word-break: break-all; }
+  #history a, #history button { display: inline; width: auto; font-size: 15px; padding: 4px 8px 4px 0; margin: 0; background: none; color: #0d9488; border: 0; }
+  #history button { color: #b91c1c; }
+  [hidden] { display: none !important; }
 </style>
 </head>
 <body>
 <main>
   <h1>停車位置</h1>
+  <p class="hint" id="loading">載入中…（打不開時請確認網路）</p>
 
-  <section class="card" id="saved" hidden>
-    <div class="hint">你的車停在</div>
-    <div id="spot"></div>
-    <div class="hint" id="info"></div>
-    <img id="photo" alt="停車位置照片" hidden>
-    <label class="btn"><span id="photo-label">拍照／選照片</span><input type="file" id="file" accept="image/*" hidden></label>
-    <p class="hint" id="photo-status" role="status"></p>
-    <a class="btn" id="apple" target="_blank" rel="noopener">用 Apple 地圖導航</a>
-    <a class="btn" id="go" target="_blank" rel="noopener">用 Google 地圖導航</a>
-    <a class="btn" id="show" target="_blank" rel="noopener">在地圖上查看</a>
-    <button class="plain" id="clear">我取到車了（清除）</button>
-  </section>
+  <form class="card" id="login" hidden>
+    <input id="email" type="email" placeholder="Email" autocomplete="username" required>
+    <input id="password" type="password" placeholder="密碼" autocomplete="current-password" required>
+    <button>登入</button>
+    <p class="hint" id="login-status" role="status"></p>
+    <p class="hint">用記帳本的帳號登入。註冊或忘記密碼請到
+      <a href="https://money-book-psi-gold.vercel.app" target="_blank" rel="noopener">記帳本網站</a>。</p>
+  </form>
 
-  <section class="card">
-    <input id="note" maxlength="50" placeholder="樓層／車格，例如 B2 123">
-    <button id="save">記下停車位置</button>
-    <button class="plain" id="rename" hidden>只更新樓層／車格</button>
-    <p class="hint" id="status" role="status"></p>
-    <p class="hint">位置和照片只存在這支手機裡，不會上傳。地下室定位常常不準，記得填樓層和車格。</p>
-  </section>
+  <div id="app" hidden>
+    <section class="card" id="saved" hidden>
+      <div class="hint">你的車停在</div>
+      <div id="spot"></div>
+      <div class="hint" id="info"></div>
+      <img id="photo" alt="停車位置照片" hidden>
+      <label class="btn"><span id="photo-label">拍照／選照片</span><input type="file" id="file" accept="image/*" hidden></label>
+      <p class="hint" id="photo-status" role="status"></p>
+      <a class="btn" id="apple" target="_blank" rel="noopener">用 Apple 地圖導航</a>
+      <a class="btn" id="go" target="_blank" rel="noopener">用 Google 地圖導航</a>
+      <a class="btn" id="show" target="_blank" rel="noopener">在地圖上查看</a>
+      <button class="plain" id="clear">我取到車了</button>
+    </section>
+
+    <section class="card">
+      <input id="note" maxlength="50" placeholder="樓層／車格，例如 B2 123">
+      <button id="save">記下停車位置</button>
+      <button class="plain" id="rename" hidden>只更新樓層／車格</button>
+      <p class="hint" id="status" role="status"></p>
+      <p class="hint" id="sync" role="status"></p>
+      <p class="hint">地下室定位常常不準，記得填樓層和車格。</p>
+    </section>
+
+    <details class="card" id="history-box">
+      <summary>停車紀錄（最近 20 筆）</summary>
+      <ul id="history"></ul>
+    </details>
+
+    <button class="plain" id="logout">登出</button>
+  </div>
 </main>
-<script>
-const KEY = 'parking';
+<script type="module">
+import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/+esm';
+
+// publishable key 本來就是給前端用的；資料權限由資料庫的 RLS 控管
+const supabase = createClient(
+  'https://kjdjvqivrltstwbkujhj.supabase.co',
+  'sb_publishable_6vtPRNnZQ1qGlJf5e4pA_g_v0AuDOv1');
+const bucket = () => supabase.storage.from('parking');
+
+const KEY = 'parking';        // 目前的車（手機上的暫存）
+const OWNER = 'parking-owner';
 const $ = (id) => document.getElementById(id);
+let userId = null;
 
 function load() {
   try { return JSON.parse(localStorage.getItem(KEY)); } catch { return null; }
 }
 
-function store(data) {
-  localStorage.setItem(KEY, JSON.stringify(data));
+// 先存手機，再同步到雲端；訊號不好時紀錄不會遺失
+function change(car) {
+  car.rev = (car.rev || 0) + 1;
+  car.dirty = true;
+  localStorage.setItem(KEY, JSON.stringify(car));
   render();
+  return sync();
 }
 
-function render() {
+let queue = Promise.resolve();
+function sync() {
+  queue = queue.then(push).then(pull).then(
+    () => { $('sync').textContent = '已同步到雲端。'; },
+    (error) => { $('sync').textContent = `還沒同步（紀錄先存在手機）：${error.message}`; });
+  return queue;
+}
+
+function ok(result) {
+  if (result.error) throw result.error;
+  return result.data;
+}
+
+async function push() {
   const car = load();
+  if (!userId || !car?.dirty) return;
+  let photoPath = car.photoPath || null;
+  let oldPath = null;
+  if (car.photoDirty) {
+    const blob = await (await fetch(car.photo)).blob();
+    const path = `${userId}/${car.id}-${car.rev}.jpg`;
+    ok(await bucket().upload(path, blob, { contentType: 'image/jpeg', upsert: true }));
+    oldPath = photoPath;
+    photoPath = path;
+  }
+  ok(await supabase.from('parkings').upsert({
+    id: car.id,
+    note: car.note,
+    lat: car.lat ?? null,
+    lng: car.lng ?? null,
+    accuracy: car.accuracy ?? null,
+    photo_path: photoPath,
+    parked_at: new Date(car.time).toISOString(),
+    cleared_at: car.clearedAt ? new Date(car.clearedAt).toISOString() : null,
+  }));
+  // 同一時間只有一台「目前停著的車」
+  if (!car.clearedAt) {
+    ok(await supabase.from('parkings').update({ cleared_at: new Date().toISOString() })
+      .is('cleared_at', null).neq('id', car.id));
+  }
+  if (oldPath && oldPath !== photoPath) await bucket().remove([oldPath]);
+
+  const now = load();
+  if (!now || now.id !== car.id) return;
+  now.photoPath = photoPath;
+  if (now.rev === car.rev) now.dirty = now.photoDirty = false;
+  localStorage.setItem(KEY, JSON.stringify(now));
+}
+
+async function pull() {
+  if (!userId) return;
+  const before = localStorage.getItem(KEY);
+  if (load()?.dirty) return;
+  const rows = ok(await supabase.from('parkings').select('*').order('parked_at', { ascending: false }).limit(20));
+  const open = rows.find((r) => !r.cleared_at);
+  let car = null;
+  if (open) {
+    const local = load();
+    car = {
+      id: open.id, note: open.note, lat: open.lat ?? undefined, lng: open.lng ?? undefined,
+      accuracy: open.accuracy, time: Date.parse(open.parked_at), photoPath: open.photo_path, rev: local?.rev || 0,
+    };
+    if (open.photo_path) {
+      car.photo = local?.photoPath === open.photo_path && local.photo
+        ? local.photo : await download(open.photo_path);
+    }
+  }
+  // 讀取期間使用者又改了東西，就不要蓋掉
+  if (localStorage.getItem(KEY) !== before) return;
+  if (car) localStorage.setItem(KEY, JSON.stringify(car));
+  else localStorage.removeItem(KEY);
+  render();
+  renderHistory(rows.filter((r) => r.cleared_at));
+}
+
+async function download(path) {
+  const blob = ok(await bucket().download(path));
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.readAsDataURL(blob);
+  });
+}
+
+const when = (time) => new Date(time).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+function render() {
+  const stored = load();
+  const car = stored && !stored.clearedAt ? stored : null;
   $('saved').hidden = !car;
   $('rename').hidden = !car;
   $('save').textContent = car ? '重新記錄現在位置' : '記下停車位置';
@@ -76,9 +201,7 @@ function render() {
   const hasPosition = typeof car.lat === 'number';
   const minutes = Math.max(0, Math.floor((Date.now() - car.time) / 60000));
   $('spot').textContent = car.note || '（未填樓層車格）';
-  $('info').textContent =
-    new Date(car.time).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) +
-    `，已停 ${Math.floor(minutes / 60)} 小時 ${minutes % 60} 分` +
+  $('info').textContent = `${when(car.time)}，已停 ${Math.floor(minutes / 60)} 小時 ${minutes % 60} 分` +
     (hasPosition ? `，定位誤差約 ${car.accuracy} 公尺` : '，沒有定位資料');
   $('photo').hidden = !car.photo;
   if (car.photo) $('photo').src = car.photo;
@@ -92,8 +215,53 @@ function render() {
   }
 }
 
-function finish(data, message) {
-  store(data);
+function renderHistory(rows) {
+  $('history').replaceChildren(...rows.map((row) => {
+    const item = document.createElement('li');
+    const text = document.createElement('div');
+    text.textContent = `${when(row.parked_at)}　${row.note || '（未填樓層車格）'}`;
+    item.append(text);
+    if (row.lat !== null) {
+      const map = document.createElement('a');
+      map.textContent = '地圖';
+      map.href = `https://www.google.com/maps/search/?api=1&query=${row.lat},${row.lng}`;
+      map.target = '_blank';
+      map.rel = 'noopener';
+      item.append(map);
+    }
+    if (row.photo_path) {
+      const view = document.createElement('button');
+      view.textContent = '照片';
+      view.style.color = '#0d9488';
+      view.onclick = async () => {
+        try {
+          const image = document.createElement('img');
+          image.src = await download(row.photo_path);
+          image.alt = '停車照片';
+          image.style.width = '100%';
+          item.append(image);
+          view.remove();
+        } catch (error) { $('sync').textContent = `照片讀取失敗：${error.message}`; }
+      };
+      item.append(view);
+    }
+    const remove = document.createElement('button');
+    remove.textContent = '刪除';
+    remove.onclick = async () => {
+      if (!confirm('永久刪除這筆紀錄和照片？')) return;
+      try {
+        if (row.photo_path) ok(await bucket().remove([row.photo_path]));
+        ok(await supabase.from('parkings').delete().eq('id', row.id));
+        item.remove();
+      } catch (error) { $('sync').textContent = `刪除失敗：${error.message}`; }
+    };
+    item.append(remove);
+    return item;
+  }));
+}
+
+function finish(car, message) {
+  change(car);
   $('note').value = '';
   $('status').textContent = message;
   $('save').disabled = false;
@@ -101,8 +269,8 @@ function finish(data, message) {
 
 $('save').onclick = () => {
   const old = load();
-  if (old && !confirm('要用現在的位置蓋掉上一次的紀錄嗎？')) return;
-  const data = { note: $('note').value.trim(), time: Date.now() };
+  if (old && !old.clearedAt && !confirm('要記錄新的停車位置嗎？上一次會移到停車紀錄。')) return;
+  const data = { id: crypto.randomUUID(), note: $('note').value.trim(), time: Date.now() };
   $('save').disabled = true;
   $('status').textContent = '定位中…';
   const failed = (reason) => {
@@ -128,10 +296,10 @@ $('rename').onclick = () => {
 };
 
 $('clear').onclick = () => {
-  if (!confirm('清除這次的停車位置？')) return;
-  localStorage.removeItem(KEY);
+  const car = load();
+  if (!car || !confirm('結束這次停車？紀錄會保留在停車紀錄。')) return;
   $('status').textContent = '';
-  render();
+  change({ ...car, clearedAt: Date.now() });
 };
 
 // 照片先縮小再存，手機瀏覽器的儲存空間只有幾 MB
@@ -161,15 +329,59 @@ $('file').onchange = async () => {
   try {
     const photo = await shrink(file);
     const car = load();
-    if (car) store({ ...car, photo });
+    if (car) change({ ...car, photo, photoDirty: true });
     $('photo-status').textContent = '';
   } catch (error) {
     $('photo-status').textContent = `照片沒有存成功：${error.message}`;
   }
 };
 
-render();
-document.addEventListener('visibilitychange', render);
+$('login').onsubmit = async (e) => {
+  e.preventDefault();
+  $('login-status').textContent = '登入中…';
+  const { error } = await supabase.auth.signInWithPassword({ email: $('email').value, password: $('password').value });
+  $('login-status').textContent = error ? `失敗：${error.message}` : '';
+};
+
+$('logout').onclick = async () => {
+  if (load()?.dirty && !confirm('有紀錄還沒同步，登出後會遺失。確定登出？')) return;
+  localStorage.removeItem(KEY);
+  localStorage.removeItem(OWNER);
+  renderHistory([]);
+  await supabase.auth.signOut();
+};
+
+function enter(session) {
+  const owner = localStorage.getItem(OWNER);
+  // 沒訊號時登入憑證可能無法更新，仍讓上次的使用者看得到車停哪
+  const signedIn = session || (owner && !navigator.onLine);
+  $('loading').hidden = true;
+  $('login').hidden = !!signedIn;
+  $('app').hidden = !signedIn;
+  userId = session?.user.id ?? null;
+  if (!signedIn) return;
+  if (session) {
+    if (owner && owner !== userId) localStorage.removeItem(KEY);
+    localStorage.setItem(OWNER, userId);
+    $('password').value = '';
+  }
+  // 舊版只存在手機裡的紀錄，登入後上傳
+  const car = load();
+  if (car && !car.id) {
+    localStorage.setItem(KEY, JSON.stringify({ ...car, id: crypto.randomUUID(), rev: 1, dirty: true, photoDirty: !!car.photo }));
+  }
+  render();
+  sync();
+}
+
+// 不要在 callback 裡直接呼叫 supabase，否則可能卡住
+supabase.auth.onAuthStateChange((event, session) => {
+  if (event !== 'TOKEN_REFRESHED') setTimeout(() => enter(session), 0);
+});
+window.addEventListener('online', sync);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && !$('app').hidden) { render(); sync(); }
+});
 </script>
 </body>
 </html>
