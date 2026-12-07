@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f4f5f7">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="停車位置">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="icon-512.png">
+<title>停車位置</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, sans-serif; background: #f4f5f7; color: #222;
+         padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+  main { max-width: 420px; margin: 0 auto; padding: 16px; }
+  .card { background: #fff; border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+  input, button, a.btn { display: block; width: 100%; font: inherit; font-size: 18px; padding: 14px; border-radius: 10px; margin-top: 10px; }
+  input { border: 1px solid #ccc; }
+  button, a.btn { border: 0; background: #0d9488; color: #fff; text-align: center; text-decoration: none; cursor: pointer; }
+  button.plain { background: none; color: #b91c1c; }
+  button:disabled { opacity: .5; }
+  #spot { font-size: 32px; font-weight: 700; margin: 4px 0; word-break: break-all; }
+  .hint { color: #666; font-size: 14px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>停車位置</h1>
+
+  <section class="card" id="saved" hidden>
+    <div class="hint">你的車停在</div>
+    <div id="spot"></div>
+    <div class="hint" id="info"></div>
+    <a class="btn" id="go" target="_blank" rel="noopener">帶我去找車</a>
+    <a class="btn" id="show" target="_blank" rel="noopener">在地圖上查看</a>
+    <button class="plain" id="clear">我取到車了（清除）</button>
+  </section>
+
+  <section class="card">
+    <input id="note" maxlength="50" placeholder="樓層／車格，例如 B2 123">
+    <button id="save">記下停車位置</button>
+    <button class="plain" id="rename" hidden>只更新樓層／車格</button>
+    <p class="hint" id="status" role="status"></p>
+    <p class="hint">位置只存在這支手機裡，不會上傳。地下室定位常常不準，記得填樓層和車格。</p>
+  </section>
+</main>
+<script>
+const KEY = 'parking';
+const $ = (id) => document.getElementById(id);
+
+function load() {
+  try { return JSON.parse(localStorage.getItem(KEY)); } catch { return null; }
+}
+
+function store(data) {
+  localStorage.setItem(KEY, JSON.stringify(data));
+  render();
+}
+
+function render() {
+  const car = load();
+  $('saved').hidden = !car;
+  $('rename').hidden = !car;
+  $('save').textContent = car ? '重新記錄現在位置' : '記下停車位置';
+  if (!car) return;
+  const hasPosition = typeof car.lat === 'number';
+  const minutes = Math.max(0, Math.floor((Date.now() - car.time) / 60000));
+  $('spot').textContent = car.note || '（未填樓層車格）';
+  $('info').textContent =
+    new Date(car.time).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) +
+    `，已停 ${Math.floor(minutes / 60)} 小時 ${minutes % 60} 分` +
+    (hasPosition ? `，定位誤差約 ${car.accuracy} 公尺` : '，沒有定位資料');
+  $('go').hidden = $('show').hidden = !hasPosition;
+  if (hasPosition) {
+    const at = `${car.lat},${car.lng}`;
+    $('go').href = `https://www.google.com/maps/dir/?api=1&destination=${at}&travelmode=walking`;
+    $('show').href = `https://www.google.com/maps/search/?api=1&query=${at}`;
+  }
+}
+
+function finish(data, message) {
+  store(data);
+  $('note').value = '';
+  $('status').textContent = message;
+  $('save').disabled = false;
+}
+
+$('save').onclick = () => {
+  const old = load();
+  if (old && !confirm('要用現在的位置蓋掉上一次的紀錄嗎？')) return;
+  const data = { note: $('note').value.trim(), time: Date.now() };
+  $('save').disabled = true;
+  $('status').textContent = '定位中…';
+  const failed = (reason) => {
+    // 定位失敗時，有填樓層車格才儲存，避免用空紀錄蓋掉舊的
+    if (data.note) return finish(data, `${reason}，只存了樓層／車格。`);
+    $('status').textContent = `${reason}。可以填樓層／車格後再按一次。`;
+    $('save').disabled = false;
+  };
+  if (!navigator.geolocation) return failed('這個瀏覽器不支援定位');
+  navigator.geolocation.getCurrentPosition(
+    ({ coords }) => finish(
+      { ...data, lat: coords.latitude, lng: coords.longitude, accuracy: Math.round(coords.accuracy) },
+      '已記下停車位置。'),
+    (error) => failed(error.code === 1 ? '沒有定位權限' : '定位失敗'),
+    { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+};
+
+$('rename').onclick = () => {
+  const car = load();
+  const note = $('note').value.trim();
+  if (!car || !note) { $('status').textContent = '先填樓層／車格。'; return; }
+  finish({ ...car, note }, '已更新。');
+};
+
+$('clear').onclick = () => {
+  if (!confirm('清除這次的停車位置？')) return;
+  localStorage.removeItem(KEY);
+  $('status').textContent = '';
+  render();
+};
+
+render();
+document.addEventListener('visibilitychange', render);
+</script>
+</body>
+</html>
